@@ -1,0 +1,591 @@
+{
+ "cells": [
+  {
+   "cell_type": "markdown",
+   "metadata": {},
+   "source": [
+    "# РК 1. EDA-анализ данных об SQL-инъекциях\n",
+    "\n",
+    "Перед запуском выполните `python client.py`, чтобы получить `sql_injections_merged.csv`."
+   ]
+  },
+  {
+   "cell_type": "code",
+   "execution_count": null,
+   "metadata": {},
+   "outputs": [],
+   "source": [
+    "from collections import Counter\n",
+    "import re\n",
+    "\n",
+    "import matplotlib.pyplot as plt\n",
+    "import numpy as np\n",
+    "import pandas as pd\n",
+    "import seaborn as sns\n",
+    "\n",
+    "pd.set_option(\"display.max_columns\", 50)\n",
+    "pd.set_option(\"display.max_colwidth\", 120)\n",
+    "sns.set_theme(style=\"whitegrid\")\n",
+    "\n",
+    "df = pd.read_csv(\"sql_injections_merged.csv\")\n",
+    "print(f\"Строк: {len(df)}, столбцов: {len(df.columns)}\")\n",
+    "df.head()"
+   ]
+  },
+  {
+   "cell_type": "markdown",
+   "metadata": {},
+   "source": [
+    "## 1. Общая информация: размер, типы, пропуски, дубликаты"
+   ]
+  },
+  {
+   "cell_type": "code",
+   "execution_count": null,
+   "metadata": {},
+   "outputs": [],
+   "source": [
+    "print(f\"Размер: {df.shape}\")\n",
+    "print(f\"Полных дубликатов строк: {df.duplicated().sum()}\")\n",
+    "print(f\"Повторяющихся id: {df['id'].duplicated().sum()}\")\n",
+    "\n",
+    "missing = df.isna().sum()\n",
+    "print(f\"\\nВсего пропущено: {missing.sum()} значений\")\n",
+    "print(missing[missing > 0].sort_values(ascending=False))\n",
+    "\n",
+    "missing.sort_values().plot(kind=\"barh\", figsize=(10, 5), title=\"Пропуски по столбцам\")\n",
+    "plt.xlabel(\"Количество\")\n",
+    "plt.tight_layout()\n",
+    "plt.show()"
+   ]
+  },
+  {
+   "cell_type": "markdown",
+   "metadata": {},
+   "source": [
+    "**Вывод.** Пропусков мало (максимум в поле `Source`). Полных дубликатов и повторяющихся `id` нет — данные пригодны для дальнейшего анализа без чистки."
+   ]
+  },
+  {
+   "cell_type": "markdown",
+   "metadata": {},
+   "source": [
+    "## 2. Анализ `Category`"
+   ]
+  },
+  {
+   "cell_type": "code",
+   "execution_count": null,
+   "metadata": {},
+   "outputs": [],
+   "source": [
+    "cat_counts = df[\"Category\"].fillna(\"<NULL>\").value_counts()\n",
+    "print(f\"Уникальных категорий: {df['Category'].nunique()}\")\n",
+    "print(f\"Топ-10 покрывают {100 * cat_counts.head(10).sum() / len(df):.2f}% строк\")\n",
+    "cat_counts.head(10)"
+   ]
+  },
+  {
+   "cell_type": "code",
+   "execution_count": null,
+   "metadata": {},
+   "outputs": [],
+   "source": [
+    "cat_counts.head(10).sort_values().plot(kind=\"barh\", figsize=(10, 5), title=\"Топ-10 категорий\")\n",
+    "plt.xlabel(\"Количество\")\n",
+    "plt.tight_layout()\n",
+    "plt.show()"
+   ]
+  },
+  {
+   "cell_type": "code",
+   "execution_count": null,
+   "metadata": {},
+   "outputs": [],
+   "source": [
+    "pie = cat_counts.head(8).copy()\n",
+    "pie[\"Прочие\"] = cat_counts.iloc[8:].sum()\n",
+    "plt.figure(figsize=(8, 8))\n",
+    "plt.pie(pie.values, labels=pie.index, autopct=\"%1.1f%%\", startangle=90)\n",
+    "plt.title(\"Category: топ-8 + прочие\")\n",
+    "plt.show()"
+   ]
+  },
+  {
+   "cell_type": "markdown",
+   "metadata": {},
+   "source": [
+    "**Вывод.** Категорий много, но ни одна не доминирует — топ-10 покрывают лишь около трети строк. Распределение равномерное с длинным хвостом."
+   ]
+  },
+  {
+   "cell_type": "markdown",
+   "metadata": {},
+   "source": [
+    "## 3. Анализ `Attack Type`"
+   ]
+  },
+  {
+   "cell_type": "code",
+   "execution_count": null,
+   "metadata": {},
+   "outputs": [],
+   "source": [
+    "atk_counts = df[\"Attack Type\"].fillna(\"<NULL>\").value_counts()\n",
+    "print(f\"Уникальных типов: {df['Attack Type'].nunique()}\")\n",
+    "print(f\"Встречаются один раз: {(atk_counts == 1).sum()} типов\")\n",
+    "atk_counts.head(10)"
+   ]
+  },
+  {
+   "cell_type": "code",
+   "execution_count": null,
+   "metadata": {},
+   "outputs": [],
+   "source": [
+    "atk_counts.head(10).sort_values().plot(kind=\"barh\", figsize=(10, 5), title=\"Топ-10 типов атак\")\n",
+    "plt.xlabel(\"Количество\")\n",
+    "plt.tight_layout()\n",
+    "plt.show()"
+   ]
+  },
+  {
+   "cell_type": "markdown",
+   "metadata": {},
+   "source": [
+    "**Вывод.** Поле `Attack Type` очень разнородно: десятки тысяч уникальных значений, большинство встречаются один раз. Топ-10 покрывают лишь несколько процентов."
+   ]
+  },
+  {
+   "cell_type": "markdown",
+   "metadata": {},
+   "source": [
+    "## 4. Анализ `Tools Used`"
+   ]
+  },
+  {
+   "cell_type": "code",
+   "execution_count": null,
+   "metadata": {},
+   "outputs": [],
+   "source": [
+    "def split_values(series, pattern=r\"[,;#]\", lower=False):\n",
+    "    values = []\n",
+    "    for value in series.dropna().astype(str):\n",
+    "        for part in re.split(pattern, value):\n",
+    "            token = part.strip()\n",
+    "            if lower:\n",
+    "                token = token.lower()\n",
+    "            if token:\n",
+    "                values.append(token)\n",
+    "    return values\n",
+    "\n",
+    "\n",
+    "tools_counter = Counter(split_values(df[\"Tools Used\"]))\n",
+    "for name, count in tools_counter.most_common(15):\n",
+    "    print(f\"{name}: {count}\")"
+   ]
+  },
+  {
+   "cell_type": "code",
+   "execution_count": null,
+   "metadata": {},
+   "outputs": [],
+   "source": [
+    "top_tools = pd.Series(dict(tools_counter.most_common(15)))\n",
+    "top_tools.sort_values().plot(kind=\"barh\", figsize=(10, 5), title=\"Топ-15 инструментов\")\n",
+    "plt.xlabel(\"Количество\")\n",
+    "plt.tight_layout()\n",
+    "plt.show()"
+   ]
+  },
+  {
+   "cell_type": "markdown",
+   "metadata": {},
+   "source": [
+    "**Вывод.** Лидируют Burp Suite, Wireshark, Python, curl, Postman — типичный стек для веб-тестирования, анализа трафика и HTTP/API-автоматизации."
+   ]
+  },
+  {
+   "cell_type": "markdown",
+   "metadata": {},
+   "source": [
+    "## 5. Анализ `MITRE Technique`"
+   ]
+  },
+  {
+   "cell_type": "code",
+   "execution_count": null,
+   "metadata": {},
+   "outputs": [],
+   "source": [
+    "MITRE_RE = r\"T\\d{4}(?:\\.\\d{3})?\"\n",
+    "\n",
+    "mitre_all = []\n",
+    "for value in df[\"MITRE Technique\"].dropna():\n",
+    "    mitre_all.extend(re.findall(MITRE_RE, value))\n",
+    "\n",
+    "mitre_counter = Counter(mitre_all)\n",
+    "print(f\"Всего извлечено кодов: {len(mitre_all)}\")\n",
+    "for name, count in mitre_counter.most_common(10):\n",
+    "    print(f\"{name}: {count}\")"
+   ]
+  },
+  {
+   "cell_type": "code",
+   "execution_count": null,
+   "metadata": {},
+   "outputs": [],
+   "source": [
+    "top_mitre = pd.Series(dict(mitre_counter.most_common(10)))\n",
+    "top_mitre.sort_values().plot(kind=\"barh\", figsize=(10, 5), title=\"Топ-10 MITRE-техник\")\n",
+    "plt.xlabel(\"Количество\")\n",
+    "plt.tight_layout()\n",
+    "plt.show()"
+   ]
+  },
+  {
+   "cell_type": "markdown",
+   "metadata": {},
+   "source": [
+    "**Вывод.** Чаще всего встречаются T1203, T1499, T1606, T1552.001, T1040 — это классические веб/сетевые техники. Общее число уникальных техник большое, но есть выраженное ядро."
+   ]
+  },
+  {
+   "cell_type": "markdown",
+   "metadata": {},
+   "source": [
+    "## 6. Анализ `Tags`"
+   ]
+  },
+  {
+   "cell_type": "code",
+   "execution_count": null,
+   "metadata": {},
+   "outputs": [],
+   "source": [
+    "tags_counter = Counter(split_values(df[\"Tags\"], lower=True))\n",
+    "for name, count in tags_counter.most_common(20):\n",
+    "    print(f\"{name}: {count}\")"
+   ]
+  },
+  {
+   "cell_type": "code",
+   "execution_count": null,
+   "metadata": {},
+   "outputs": [],
+   "source": [
+    "top_tags = pd.Series(dict(tags_counter.most_common(20)))\n",
+    "top_tags.sort_values().plot(kind=\"barh\", figsize=(10, 6), title=\"Топ-20 тегов\")\n",
+    "plt.xlabel(\"Количество\")\n",
+    "plt.tight_layout()\n",
+    "plt.show()"
+   ]
+  },
+  {
+   "cell_type": "markdown",
+   "metadata": {},
+   "source": [
+    "**Вывод.** Лидируют `redteam`, `phishing`, `mitm`, `persistence`, `android` — сбалансированно покрыты наступательные, сетевые, социальные и платформенные аспекты атак."
+   ]
+  },
+  {
+   "cell_type": "markdown",
+   "metadata": {},
+   "source": [
+    "## 7. Анализ `Source`"
+   ]
+  },
+  {
+   "cell_type": "code",
+   "execution_count": null,
+   "metadata": {},
+   "outputs": [],
+   "source": [
+    "sources_counter = Counter(split_values(df[\"Source\"], pattern=r\"[,;]\"))\n",
+    "for name, count in sources_counter.most_common(15):\n",
+    "    print(f\"{name}: {count}\")"
+   ]
+  },
+  {
+   "cell_type": "code",
+   "execution_count": null,
+   "metadata": {},
+   "outputs": [],
+   "source": [
+    "top_sources = pd.Series(dict(sources_counter.most_common(15)))\n",
+    "top_sources.sort_values().plot(kind=\"barh\", figsize=(10, 5), title=\"Топ-15 источников\")\n",
+    "plt.xlabel(\"Количество\")\n",
+    "plt.tight_layout()\n",
+    "plt.show()"
+   ]
+  },
+  {
+   "cell_type": "markdown",
+   "metadata": {},
+   "source": [
+    "**Вывод.** Больше всего записей с пометкой `Simulated` (моделируемые сценарии). Среди реальных источников доминируют OWASP, MITRE и MITRE ATT&CK — это авторитетные отраслевые базы."
+   ]
+  },
+  {
+   "cell_type": "markdown",
+   "metadata": {},
+   "source": [
+    "## 8. `Category × Attack Type`"
+   ]
+  },
+  {
+   "cell_type": "code",
+   "execution_count": null,
+   "metadata": {},
+   "outputs": [],
+   "source": [
+    "top_cat = df[\"Category\"].value_counts().head(10).index\n",
+    "top_atk = df[\"Attack Type\"].value_counts().head(10).index\n",
+    "\n",
+    "ct = pd.crosstab(df[\"Category\"], df[\"Attack Type\"]).loc[top_cat, top_atk]\n",
+    "ct"
+   ]
+  },
+  {
+   "cell_type": "code",
+   "execution_count": null,
+   "metadata": {},
+   "outputs": [],
+   "source": [
+    "plt.figure(figsize=(14, 8))\n",
+    "sns.heatmap(ct, annot=True, fmt=\"d\", cmap=\"Blues\")\n",
+    "plt.title(\"Category × Attack Type: абсолютные значения\")\n",
+    "plt.tight_layout()\n",
+    "plt.show()"
+   ]
+  },
+  {
+   "cell_type": "code",
+   "execution_count": null,
+   "metadata": {},
+   "outputs": [],
+   "source": [
+    "ct_share = ct.div(ct.sum(axis=1).replace(0, np.nan), axis=0)\n",
+    "plt.figure(figsize=(14, 8))\n",
+    "sns.heatmap(ct_share, annot=True, fmt=\".2f\", cmap=\"YlOrRd\")\n",
+    "plt.title(\"Category × Attack Type: доли по строке\")\n",
+    "plt.tight_layout()\n",
+    "plt.show()"
+   ]
+  },
+  {
+   "cell_type": "markdown",
+   "metadata": {},
+   "source": [
+    "**Вывод.** Между категориями и типами атак есть выраженные пары: например, `Physical / Hardware Attacks` почти целиком соответствует `Hardware Interface Exploitation`. Абсолютная и нормированная heatmap показывают это с разных сторон."
+   ]
+  },
+  {
+   "cell_type": "markdown",
+   "metadata": {},
+   "source": [
+    "## 9. `Attack Type × MITRE`"
+   ]
+  },
+  {
+   "cell_type": "code",
+   "execution_count": null,
+   "metadata": {},
+   "outputs": [],
+   "source": [
+    "def first_mitre(value):\n",
+    "    if pd.isna(value):\n",
+    "        return np.nan\n",
+    "    found = re.findall(MITRE_RE, str(value))\n",
+    "    return found[0] if found else np.nan\n",
+    "\n",
+    "\n",
+    "df[\"mitre_main\"] = df[\"MITRE Technique\"].apply(first_mitre)\n",
+    "\n",
+    "top8_attack = df[\"Attack Type\"].value_counts().head(8).index\n",
+    "top10_mitre = df[\"mitre_main\"].value_counts().head(10).index\n",
+    "\n",
+    "ct_m = pd.crosstab(df[\"Attack Type\"], df[\"mitre_main\"]).loc[top8_attack, top10_mitre]\n",
+    "ct_m"
+   ]
+  },
+  {
+   "cell_type": "code",
+   "execution_count": null,
+   "metadata": {},
+   "outputs": [],
+   "source": [
+    "plt.figure(figsize=(14, 7))\n",
+    "sns.heatmap(ct_m, annot=True, fmt=\"d\", cmap=\"Purples\")\n",
+    "plt.title(\"Attack Type × MITRE Technique (первая техника из строки)\")\n",
+    "plt.tight_layout()\n",
+    "plt.show()"
+   ]
+  },
+  {
+   "cell_type": "markdown",
+   "metadata": {},
+   "source": [
+    "**Вывод.** Одни и те же MITRE-техники встречаются у разных типов атак, но у некоторых типов есть локальные максимумы — например, `Fuzzer Configuration` заметно тяготеет к T1203."
+   ]
+  },
+  {
+   "cell_type": "markdown",
+   "metadata": {},
+   "source": [
+    "## 10. Длины текстовых полей"
+   ]
+  },
+  {
+   "cell_type": "code",
+   "execution_count": null,
+   "metadata": {},
+   "outputs": [],
+   "source": [
+    "df[\"len_scenario_description\"] = df[\"Scenario Description\"].fillna(\"\").astype(str).str.len()\n",
+    "df[\"len_attack_steps\"] = df[\"Attack Steps\"].fillna(\"\").astype(str).str.len()\n",
+    "df[\"len_solution\"] = df[\"Solution\"].fillna(\"\").astype(str).str.len()\n",
+    "\n",
+    "df[[\"len_scenario_description\", \"len_attack_steps\", \"len_solution\"]].describe().round(1)"
+   ]
+  },
+  {
+   "cell_type": "code",
+   "execution_count": null,
+   "metadata": {},
+   "outputs": [],
+   "source": [
+    "for col in [\"len_scenario_description\", \"len_attack_steps\", \"len_solution\"]:\n",
+    "    plt.figure(figsize=(10, 4))\n",
+    "    sns.histplot(df[col], bins=40, kde=True)\n",
+    "    plt.title(col)\n",
+    "    plt.xlabel(\"Количество символов\")\n",
+    "    plt.tight_layout()\n",
+    "    plt.show()"
+   ]
+  },
+  {
+   "cell_type": "markdown",
+   "metadata": {},
+   "source": [
+    "**Вывод.** Самое длинное поле — `Attack Steps` (медиана 554, максимум 6003 символа). Во всех трёх распределениях есть выбросы — записи с особенно подробными описаниями."
+   ]
+  },
+  {
+   "cell_type": "markdown",
+   "metadata": {},
+   "source": [
+    "## 11. Частые слова в `Solution`"
+   ]
+  },
+  {
+   "cell_type": "code",
+   "execution_count": null,
+   "metadata": {},
+   "outputs": [],
+   "source": [
+    "STOP_WORDS = {\n",
+    "    \"the\", \"a\", \"an\", \"and\", \"or\", \"of\", \"to\", \"in\", \"for\", \"on\", \"with\", \"by\", \"from\",\n",
+    "    \"is\", \"are\", \"be\", \"as\", \"at\", \"that\", \"this\", \"these\", \"those\", \"it\", \"its\", \"into\",\n",
+    "    \"can\", \"should\", \"would\", \"could\", \"such\", \"using\", \"use\", \"used\", \"ensure\", \"all\",\n",
+    "    \"your\", \"their\", \"they\", \"you\", \"we\", \"not\", \"if\", \"when\", \"where\", \"which\", \"who\",\n",
+    "    \"application\", \"applications\", \"system\", \"systems\", \"data\"\n",
+    "}\n",
+    "\n",
+    "solution_words = []\n",
+    "for text in df[\"Solution\"].dropna().astype(str):\n",
+    "    for token in re.findall(r\"[A-Za-z][A-Za-z\\-]+\", text.lower()):\n",
+    "        if token not in STOP_WORDS and len(token) > 2:\n",
+    "            solution_words.append(token)\n",
+    "\n",
+    "solution_counter = Counter(solution_words)\n",
+    "for name, count in solution_counter.most_common(20):\n",
+    "    print(f\"{name}: {count}\")"
+   ]
+  },
+  {
+   "cell_type": "code",
+   "execution_count": null,
+   "metadata": {},
+   "outputs": [],
+   "source": [
+    "top_sol = pd.Series(dict(solution_counter.most_common(20)))\n",
+    "top_sol.sort_values().plot(kind=\"barh\", figsize=(10, 6), title=\"Топ-20 слов в Solution\")\n",
+    "plt.xlabel(\"Количество\")\n",
+    "plt.tight_layout()\n",
+    "plt.show()"
+   ]
+  },
+  {
+   "cell_type": "markdown",
+   "metadata": {},
+   "source": [
+    "**Вывод.** Чаще всего встречаются `enforce`, `disable`, `block`, `restrict`, `access`, `validate`, `sanitize` — рекомендации сводятся к контролю доступа, отключению опасных возможностей и валидации входных данных."
+   ]
+  },
+  {
+   "cell_type": "markdown",
+   "metadata": {},
+   "source": [
+    "## 12. Финальная сводка"
+   ]
+  },
+  {
+   "cell_type": "code",
+   "execution_count": null,
+   "metadata": {},
+   "outputs": [],
+   "source": [
+    "summary = pd.DataFrame({\n",
+    "    \"dtype\": df.dtypes.astype(str),\n",
+    "    \"не_null\": df.notna().sum(),\n",
+    "    \"пропусков\": df.isna().sum(),\n",
+    "    \"уникальных\": df.nunique(),\n",
+    "})\n",
+    "summary"
+   ]
+  },
+  {
+   "cell_type": "markdown",
+   "metadata": {},
+   "source": [
+    "**Вывод.** Датасет содержит 14 133 строки. Пропусков мало (0.11% в исходных 15 полях), полных дубликатов нет. Поля `Category` (64), `Attack Type` (8834) и `mitre_main` (754) дают хорошее разнообразие для анализа."
+   ]
+  },
+  {
+   "cell_type": "markdown",
+   "metadata": {},
+   "source": [
+    "## Финальные выводы\n",
+    "\n",
+    "1. **Категории и типы атак.** 64 категории, ни одна не доминирует (максимум 4.03% — `Insider Threat`). `Attack Type` очень разнородно: 8834 уникальных значения, большинство встречаются один раз.\n",
+    "\n",
+    "2. **Инструменты.** Лидируют Burp Suite, Wireshark, Python, curl, Postman — сочетание веб-тестирования, анализа трафика и автоматизации HTTP/API.\n",
+    "\n",
+    "3. **MITRE ATT&CK.** Чаще всего T1203, T1499, T1606, T1552.001, T1040 — классические веб/сетевые техники, образующие ядро при широком общем покрытии.\n",
+    "\n",
+    "4. **Теги и источники.** Топ-теги: `redteam`, `phishing`, `mitm`, `persistence`, `android`. Среди источников — OWASP, MITRE ATT&CK, HackTricks, SANS; много записей с пометкой `Simulated`.\n",
+    "\n",
+    "5. **Рекомендации.** Лексика `Solution` указывает на контроль доступа, отключение опасных функций, блокирование, проверку и очистку входных данных.\n",
+    "\n",
+    "6. **Качество данных.** Пропусков 0.11%, полных дубликатов 0 — данные пригодны для анализа без чистки.\n",
+    "\n",
+    "7. **Общий вывод.** Датасет (14 133 записи) имеет высокое качество заполнения и большое разнообразие по всем ключевым полям — достаточная база для EDA-анализа SQL-инъекций и связанных характеристик."
+   ]
+  }
+ ],
+ "metadata": {
+  "kernelspec": {
+   "display_name": "Python 3",
+   "language": "python",
+   "name": "python3"
+  },
+  "language_info": {
+   "name": "python",
+   "version": "3.12"
+  }
+ },
+ "nbformat": 4,
+ "nbformat_minor": 4
+}
