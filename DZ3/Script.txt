@@ -1,0 +1,6 @@
+cd C:\ИУ8-13М\Python\university\python\tasks\dz-3
+$semgrep = "C:\Users\16gt2\AppData\Local\Programs\Python\Python313\Scripts\semgrep.exe"
+
+& $semgrep scan --metrics=off `
+    --config C:\ИУ8-13М\Python\semgrep-rules\python `
+    --json --output=semgrep-report.json main.py
